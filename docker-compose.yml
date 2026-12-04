@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - rfi_data:/app/data
+    environment:
+      - PORT=3000
+      - DB_PATH=/app/data/rfi.db
+
+volumes:
+  rfi_data:
