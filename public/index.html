@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rodic RFI & Layer Progress</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 14px; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #e5e5e5; padding: 8px; text-align: left; font-size: 14px; }
+    .err { color: #b91c1c; font-weight: 600; margin-top: 8px; }
+    .ok { color: #15803d; font-weight: 600; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h2>RFI Workflow & Layer-Wise Progress (PKG-1)</h2>
+
+  <div class="card">
+    <h3>Raise RFI</h3>
+    <div class="row">
+      <select id="layer">
+        <option>Embankment</option>
+        <option>Subgrade</option>
+        <option>GSB</option>
+        <option selected>WMM</option>
+        <option>DBM</option>
+        <option>BC</option>
+      </select>
+      <input id="start_m" type="number" value="10000" placeholder="Start m" />
+      <input id="end_m" type="number" value="10500" placeholder="End m" />
+      <button onclick="raiseRfi()">Submit RFI</button>
+    </div>
+    <div id="msg"></div>
+  </div>
+
+  <div class="card">
+    <h3>Layer Progress (km done)</h3>
+    <div id="progress"></div>
+  </div>
+
+  <div class="card">
+    <h3>RFIs & Decisions</h3>
+    <table>
+      <thead>
+        <tr><th>Code</th><th>Layer</th><th>Range (m)</th><th>Status</th><th>Ver</th><th>Approve End (m)</th><th>Action</th></tr>
+      </thead>
+      <tbody id="rfis"></tbody>
+    </table>
+  </div>
+
+  <script>
+    async function loadAll() {
+      const [pRes, rRes] = await Promise.all([fetch("/api/progress?package=PKG-1"), fetch("/api/rfis")]);
+      const pData = await pRes.json();
+      const rData = await rRes.json();
+
+      document.getElementById("progress").innerHTML = pData.layers
+        .map(l => `<div><strong>${l.layer}:</strong> ${l.kmDone} km (${l.approvedIntervals.join(", ") || "none"})</div>`)
+        .join("");
+
+      document.getElementById("rfis").innerHTML = rData.map(r => `
+        <tr>
+          <td>${r.rfi_code}</td>
+          <td>${r.layer}</td>
+          <td>${r.start_m} - ${r.end_m}</td>
+          <td>${r.status}</td>
+          <td>${r.version}</td>
+          <td><input id="app_${r.id}" type="number" value="${r.end_m}" style="width:85px" /></td>
+          <td>
+            ${["Submitted", "Scheduled", "Inspected"].includes(r.status)
+              ? `<button onclick="decide(${r.id}, ${r.version})">Decide</button>`
+              : "-"}
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    async function raiseRfi() {
+      const msg = document.getElementById("msg");
+      msg.className = "";
+      msg.textContent = "";
+      const res = await fetch("/api/rfis", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          package_code: "PKG-1",
+          layer: document.getElementById("layer").value,
+          start_m: Number(document.getElementById("start_m").value),
+          end_m: Number(document.getElementById("end_m").value)
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.className = "err";
+        msg.textContent = data.error;
+      } else {
+        msg.className = "ok";
+        msg.textContent = `Created ${data.rfi_code}`;
+        loadAll();
+      }
+    }
+
+    async function decide(id, expected_version) {
+      const approve_end_m = Number(document.getElementById(`app_${id}`).value);
+      const res = await fetch(`/api/rfis/${id}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approve_end_m, expected_version })
+      });
+      const data = await res.json();
+      const msg = document.getElementById("msg");
+      if (!res.ok) {
+        msg.className = "err";
+        msg.textContent = data.error;
+      } else {
+        msg.className = "ok";
+        msg.textContent = `Updated RFI #${id} -> ${data.main.status}`;
+        loadAll();
+      }
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>
